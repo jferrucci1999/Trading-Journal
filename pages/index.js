@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
 import { buildLedger, parsePositionLots, legacyDayPnl } from '../lib/pnl';
-import { DEFAULT_PLAYS, groupTrades, playbookStats, dayAsText } from '../lib/playbook';
+import { DEFAULT_PLAYS, groupTrades, playbookStats, dayAsText, moveTradeNotes } from '../lib/playbook';
 import { shrinkImage } from '../lib/shrinkImage';
 import { TradeReview, PlaybookView } from '../components/playbook';
+import { YearRecap } from '../components/yearRecap';
+import { mergeFlex } from '../lib/flex';
 import { Moon, Zap, Target, Smile, AlertCircle, Coffee, BookOpen, Calendar, TrendingUp, Save, ChevronLeft, ChevronRight, Trash2, Sparkles, Upload, X, BarChart3, AlertTriangle, Lightbulb, FileText, ArrowDownToLine, Activity, LogOut, Mail, Lock, HardDriveDownload } from 'lucide-react';
 
 const todayKey = () => {
@@ -326,6 +328,11 @@ export default function TradingJournal() {
   const [plays, setPlays] = useState(DEFAULT_PLAYS);
   const [copied, setCopied] = useState(false);
   const [uploading, setUploading] = useState(0);
+  const [ibkrBusy, setIbkrBusy] = useState(false);
+  const dataRef = useRef({}); // latest data, for work that finishes after a wait
+  dataRef.current = { allEntries, allTrades, allPositions };
+  const lastAutoSync = useRef(0);
+  const syncing = useRef(false);
   const dateRef = useRef(currentDate);
   dateRef.current = currentDate;
   const playStats = useMemo(() => playbookStats(ledger.byDate, allEntries, plays), [ledger, allEntries, plays]);
@@ -690,6 +697,82 @@ export default function TradingJournal() {
     return { trades, diag, fileDate, lots: parsePositionLots(clean) };
   };
 
+  // Saves new trades and refreshes everything that depends on them. Text being
+  // typed on the open day is kept: only its P&L and trade links are updated.
+  const applyTrades = async (nextTrades, nextPositions, tradeDates, positionDates = []) => {
+    const before = dataRef.current;
+    const oldLedger = buildLedger(before.allTrades, before.allPositions);
+    const nextLedger = buildLedger(nextTrades, nextPositions);
+    for (const date of tradeDates) await storage.set(`trades:${date}`, JSON.stringify(nextTrades[date]));
+    for (const date of positionDates) await storage.set(`positions:${date}`, JSON.stringify(nextPositions[date]));
+
+    const relink = (date, e) => moveTradeNotes(e, oldLedger.byDate[date]?.trips, nextLedger.byDate[date]?.trips);
+    const linked = { ...dataRef.current.allEntries };
+    const relinked = [];
+    tradeDates.forEach((date) => {
+      const e = relink(date, linked[date]);
+      if (e !== linked[date]) { linked[date] = e; relinked.push(date); }
+    });
+    // This covers all dates, not just the new ones: importing an earlier day can
+    // supply the cost basis for a position that was closed on a later day.
+    const { entries, changed } = recalcEntryPnl(linked, nextTrades, nextLedger, { blank: blankEntry });
+    const touched = [...new Set([...changed, ...relinked])];
+    for (const date of touched) await storage.set(`entry:${date}`, JSON.stringify(entries[date]));
+
+    setAllTrades(nextTrades);
+    setAllPositions(nextPositions);
+    setAllEntries(cur => ({ ...cur, ...Object.fromEntries(touched.map(d => [d, entries[d]])) }));
+    const open = dateRef.current;
+    if (touched.includes(open)) {
+      setEntry(prev => {
+        const e = tradeDates.includes(open) ? relink(open, prev) : prev;
+        const typedPnl = e.pnlSource === 'manual' && e.pnl !== '';
+        return typedPnl || !changed.includes(open) ? e : { ...e, pnl: entries[open].pnl, pnlSource: 'tlg' };
+      });
+    }
+    return { changed, nextLedger };
+  };
+
+  // Pulls today's fills from IBKR. Runs by itself when the journal is opened or
+  // returned to (at most every 10 minutes) and from the sidebar button.
+  const syncIbkr = async (auto) => {
+    if (syncing.current) return;
+    syncing.current = true;
+    setIbkrBusy(true);
+    const say = (type, msg) => { setImportStatus({ type, msg }); setTimeout(() => setImportStatus(null), 10000); };
+    try {
+      const r = await fetch('/api/ibkr', { method: 'POST', headers: { Authorization: `Bearer ${await getAccessToken()}` } });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (auto && (body.code === 'no_key' || body.code === 'not_owner')) return;
+        throw new Error(body.code === 'no_key' ? 'The IBKR sync needs a one-time setup. The steps are in the README.' : body.error || 'IBKR did not answer in time. Try again.');
+      }
+      const { allTrades: stored, allPositions: positions } = dataRef.current;
+      const { trades, dates, added } = mergeFlex(stored, body.fills);
+      if (added > 0) await applyTrades(trades, positions, dates);
+      if (body.skipped > 0) say('error', `${body.skipped} ${body.skipped === 1 ? 'row' : 'rows'} from IBKR couldn't be read. Check that the query includes all fields.`);
+      else if (added > 0) say('success', `Added ${added} ${added === 1 ? 'fill' : 'fills'} from IBKR.`);
+      else if (!auto) say('success', 'No new fills from IBKR. They can take a few minutes to appear.');
+    } catch (err) {
+      say('error', err.message);
+    } finally {
+      syncing.current = false;
+      setIbkrBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (loading || !session) return undefined;
+    const run = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastAutoSync.current < 10 * 60000) return;
+      lastAutoSync.current = Date.now();
+      syncIbkr(true);
+    };
+    run();
+    document.addEventListener('visibilitychange', run);
+    return () => document.removeEventListener('visibilitychange', run);
+  }, [loading, session?.user?.id]);
+
   const handleTlgImport = async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -739,7 +822,8 @@ export default function TradingJournal() {
       const updatedTrades = { ...allTrades };
       let newCount = 0;
       for (const [date, newTrades] of Object.entries(byDate)) {
-        const existing = updatedTrades[date] || [];
+        // The .tlg is the final record, so it replaces fills synced earlier that day.
+        const existing = (updatedTrades[date] || []).filter(t => t.source !== 'flex');
         const existingIds = new Set(existing.map(t => t.id));
         newCount += newTrades.filter(t => !existingIds.has(t.id)).length;
         const incomingIds = new Set(newTrades.map(t => t.id));
@@ -747,28 +831,8 @@ export default function TradingJournal() {
           .sort((a, b) => a.time.localeCompare(b.time));
       }
 
-      // Save trades + position snapshots
-      for (const date of Object.keys(byDate)) {
-        await storage.set(`trades:${date}`, JSON.stringify(updatedTrades[date]));
-      }
-      const updatedPositions = { ...allPositions };
-      for (const [date, snap] of Object.entries(snapshots)) {
-        updatedPositions[date] = snap;
-        await storage.set(`positions:${date}`, JSON.stringify(snap));
-      }
-      setAllTrades(updatedTrades);
-      setAllPositions(updatedPositions);
-
-      // Refresh the journal P&L for every imported day. This covers all dates, not just
-      // the ones in this batch: importing an earlier day can supply the cost basis for a
-      // position that was closed on a later day.
-      const nextLedger = buildLedger(updatedTrades, updatedPositions);
-      const { entries: updatedEntries, changed } = recalcEntryPnl(allEntries, updatedTrades, nextLedger, { blank: blankEntry });
-      for (const date of changed) {
-        await storage.set(`entry:${date}`, JSON.stringify(updatedEntries[date]));
-      }
-      setAllEntries(updatedEntries);
-      if (updatedEntries[currentDate]) setEntry(updatedEntries[currentDate]);
+      const updatedPositions = { ...allPositions, ...snapshots };
+      const { changed, nextLedger } = await applyTrades(updatedTrades, updatedPositions, Object.keys(byDate), Object.keys(snapshots));
 
       const unknownCloses = nextLedger.unknown.length;
       const dayCount = Object.keys(byDate).length;
@@ -1298,6 +1362,9 @@ export default function TradingJournal() {
           </button>
 
           <div className="sidebar-extra" style={{ marginTop: 16, padding: '0 4px' }}>
+            <button onClick={() => syncIbkr(false)} disabled={ibkrBusy} className="nav-btn" style={{ width: '100%', justifyContent: 'center', fontSize: 13, marginBottom: 8 }}>
+              <Activity size={14} /> {ibkrBusy ? 'Getting trades…' : "Get today's trades"}
+            </button>
             <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '10px 14px', borderRadius: 8, background: 'linear-gradient(135deg, #3b82f6, #2563eb)', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, boxShadow: '0 2px 8px rgba(59, 130, 246, 0.25)' }}>
               <ArrowDownToLine size={14} /> Import .tlg
               <input type="file" accept=".tlg,.txt" multiple onChange={handleTlgImport} style={{ display: 'none' }} />
@@ -3009,7 +3076,7 @@ export default function TradingJournal() {
 
           return (
             <div className="fade-in" style={{ display: 'grid', gap: 20 }}>
-              <h2 className="number-font" style={{ fontSize: 28, fontWeight: 600, margin: 0, letterSpacing: '-0.02em' }}>Weekly & Monthly Recaps</h2>
+              <h2 className="number-font" style={{ fontSize: 28, fontWeight: 600, margin: 0, letterSpacing: '-0.02em' }}>Recaps</h2>
 
               {/* Week Navigation */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -3088,6 +3155,8 @@ export default function TradingJournal() {
                   Save Monthly Entry
                 </button>
               </div>
+
+              <YearRecap entries={allEntries} byDate={ledger.byDate} plays={plays} storage={storage} formatDay={formatShortDate} />
             </div>
           );
         })()}

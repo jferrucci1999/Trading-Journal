@@ -54,6 +54,18 @@ Prices come from Alpaca's market data API. Its free plan runs 15 minutes behind.
 VWAP starts at the first premarket bar of the day. EMAs carry over from earlier days.
 Math: `lib/chart.js`. Server route: `pages/api/bars.js`.
 
+### Same-day trades from IBKR
+
+The journal pulls today's fills when you open it or come back to it, and from **Get today's trades** in the sidebar.
+A `.tlg` imported later replaces that day's synced fills; notes, plays and charts stay with their trades.
+
+1. In IBKR Client Portal, open **Performance & Reports > Flex Queries** and create a **Trade Confirmation Flex Query**: Execution only, select all fields, format **XML**, period **Today**.
+2. Turn on **Flex Web Service** on the same page and generate a token. Leave the IP address blank. Tokens expire after at most a year.
+3. In Vercel, add `IBKR_FLEX_TOKEN`, `IBKR_FLEX_QUERY_ID` and `JOURNAL_OWNER_EMAIL` (the email you sign in to the journal with). Only that account can read the trades.
+4. Redeploy.
+
+Code: `lib/flex.js`, `pages/api/ibkr.js`.
+
 ### Playbook code
 
 - Logic: `lib/playbook.js`. Tests: `node --test lib/playbook.test.mjs`.
