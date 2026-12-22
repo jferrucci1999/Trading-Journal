@@ -32,9 +32,16 @@ npm run dev
 
 ## Data Storage
 
-All entries save locally in your browser (localStorage) — nothing is sent to a server.
-Since it's local to one browser, use the **Export/Import** buttons in the sidebar to
-move your data to another browser or device, or as a backup.
+Entries save to your account in Supabase (table `journal_records`), so signing in from
+any browser shows the same journal. Chart images go to the Supabase Storage bucket
+`screenshots`. Use **Export** in the sidebar for a backup.
+
+### Playbook
+
+- Each trade on the Journal page can have a play, charts, notes and Claude's feedback. They are stored on the day's entry (`tradeNotes`, `screenshots[].tradeKey`); press **Save Entry** to keep them.
+- The Playbook page shows trades, win rate and P&L per play. The play list is stored as `config:playbook`.
+- Charts are shrunk in the browser before upload (longest side 2560px).
+- Logic: `lib/playbook.js`. Tests: `node --test lib/playbook.test.mjs`.
 
 ### Trade import & P&L (.tlg)
 

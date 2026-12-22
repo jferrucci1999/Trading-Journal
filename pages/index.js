@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
 import { buildLedger, parsePositionLots, legacyDayPnl } from '../lib/pnl';
+import { DEFAULT_PLAYS, groupTrades, playbookStats, dayAsText } from '../lib/playbook';
+import { shrinkImage } from '../lib/shrinkImage';
+import { TradeReview, PlaybookView } from '../components/playbook';
 import { Moon, Zap, Target, Smile, AlertCircle, Coffee, BookOpen, Calendar, TrendingUp, Save, ChevronLeft, ChevronRight, Trash2, Sparkles, Upload, X, BarChart3, AlertTriangle, Lightbulb, FileText, ArrowDownToLine, Activity, LogOut, Mail, Lock, HardDriveDownload } from 'lucide-react';
 
 const todayKey = () => {
@@ -318,6 +321,14 @@ export default function TradingJournal() {
   // (opened and closed same day) or 'swing' (closed a position carried in).
   const ledger = useMemo(() => buildLedger(allTrades, allPositions), [allTrades, allPositions]);
 
+  const [plays, setPlays] = useState(DEFAULT_PLAYS);
+  const [copied, setCopied] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  const dateRef = useRef(currentDate);
+  dateRef.current = currentDate;
+  const playStats = useMemo(() => playbookStats(ledger.byDate, allEntries, plays), [ledger, allEntries, plays]);
+  const dayGroups = useMemo(() => groupTrades(ledger.byDate[currentDate]?.trips), [ledger, currentDate]);
+
   // Auth: pick up any existing session on load, and keep `session` (and the
   // module-level currentUserId that storage.* reads) in sync with sign-in/out.
   useEffect(() => {
@@ -382,6 +393,8 @@ export default function TradingJournal() {
     workOn: [],
     bestDecision: '',
     screenshots: [],
+    feedback: '',
+    tradeNotes: {},
     savedAt: null,
   });
 
@@ -451,6 +464,10 @@ export default function TradingJournal() {
           const k = await storage.get('config:finnhub_key');
           if (k && k.value) setFinnhubKey(k.value);
         } catch (e) {}
+        try {
+          const pb = await storage.get('config:playbook');
+          if (pb && pb.value) setPlays(JSON.parse(pb.value));
+        } catch (e) {}
       } catch (e) {
         setEntry(blankEntry());
       } finally {
@@ -499,37 +516,87 @@ export default function TradingJournal() {
   // the bulk `storage.get` loop that loads all entries on app start (see the
   // `[authLoading, session?.user?.id]` effect above) doesn't re-download
   // megabytes of image data on every load.
-  const handleScreenshotUpload = (e) => {
-    const files = Array.from(e.target.files || []);
+  // Charts are shrunk in the browser first, so large screenshots are fine.
+  // tradeKey links a chart to one trade; without it the chart belongs to the day.
+  const uploadCharts = (files, tradeKey) => {
     const userId = session?.user?.id;
-    files.forEach(async (file) => {
-      if (!file.type.startsWith('image/')) return;
-      if (file.size > 2 * 1024 * 1024) {
-        alert(`${file.name} is too large. Max 2MB per image.`);
-        return;
-      }
+    const date = currentDate;
+    files.filter(f => f.type.startsWith('image/')).forEach(async (original) => {
       if (!userId) {
         alert('Not signed in — cannot upload.');
         return;
       }
-      const id = Date.now() + Math.random();
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const path = `${userId}/${currentDate}/${id}-${safeName}`;
+      setUploading(n => n + 1);
       try {
+        const file = await shrinkImage(original);
+        if (file.size > 2 * 1024 * 1024) throw new Error('still over 2MB after shrinking');
+        const id = Date.now() + Math.random();
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const path = `${userId}/${date}/${id}-${safeName}`;
         const { error: uploadErr } = await supabase.storage
           .from('screenshots')
           .upload(path, file, { contentType: file.type, upsert: false });
         if (uploadErr) throw uploadErr;
+        if (dateRef.current !== date) {
+          supabase.storage.from('screenshots').remove([path]).catch(() => {});
+          throw new Error('you moved to another day before it finished. Add it again on that day');
+        }
         const { data: pub } = supabase.storage.from('screenshots').getPublicUrl(path);
-        setEntry(prev => ({
-          ...prev,
-          screenshots: [...(prev.screenshots || []), { id, url: pub.publicUrl, path, name: file.name }],
-        }));
+        const shot = { id, url: pub.publicUrl, path, name: file.name };
+        if (tradeKey) shot.tradeKey = tradeKey;
+        setEntry(prev => ({ ...prev, screenshots: [...(prev.screenshots || []), shot] }));
       } catch (err) {
-        alert(`Could not upload ${file.name}: ${err.message}`);
+        alert(`Could not upload ${original.name}: ${err.message}`);
+      } finally {
+        setUploading(n => n - 1);
       }
     });
+  };
+
+  const handleScreenshotUpload = (e, tradeKey) => {
+    uploadCharts(Array.from(e.target.files || []), tradeKey);
     e.target.value = '';
+  };
+
+  // Paste a screenshot anywhere on the journal page to add it to the day.
+  useEffect(() => {
+    if (view !== 'journal' || !session) return undefined;
+    const onPaste = (e) => {
+      const images = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+      if (images.length === 0) return;
+      e.preventDefault();
+      uploadCharts(images);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [view, currentDate, session?.user?.id]);
+
+  const updateTradeNote = (key, patch) => {
+    setEntry(prev => ({
+      ...prev,
+      tradeNotes: { ...(prev.tradeNotes || {}), [key]: { ...((prev.tradeNotes || {})[key] || {}), ...patch } },
+    }));
+  };
+
+  const savePlays = async (next) => {
+    const before = plays;
+    setPlays(next);
+    try {
+      await storage.set('config:playbook', JSON.stringify(next));
+    } catch (err) {
+      setPlays(before);
+      alert(`Could not save the playbook. ${err.message}`);
+    }
+  };
+
+  const copyDay = async () => {
+    try {
+      await navigator.clipboard.writeText(dayAsText(currentDate, entry, dayGroups, plays));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      alert('Could not copy. Your browser blocked clipboard access.');
+    }
   };
 
   const removeScreenshot = (id) => {
@@ -1215,6 +1282,9 @@ export default function TradingJournal() {
               </span>
             )}
           </button>
+          <button className={`side-btn ${view === 'playbook' ? 'active' : ''}`} onClick={() => setView('playbook')}>
+            <Target size={16} /> Playbook
+          </button>
           <button className={`side-btn ${view === 'earnings' ? 'active' : ''}`} onClick={() => setView('earnings')}>
             <Lightbulb size={16} /> Earnings
           </button>
@@ -1501,6 +1571,20 @@ export default function TradingJournal() {
               </div>
 
               <div className="card">
+                <div style={{ fontSize: 12, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#71717a', marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Claude's Feedback</span>
+                  <button className="nav-btn" onClick={copyDay} style={{ fontSize: 12 }}>{copied ? 'Copied' : 'Copy day for Claude'}</button>
+                </div>
+                <textarea placeholder="Paste Claude's feedback on the day here" value={entry.feedback || ''}
+                  onChange={(e) => setEntry({ ...entry, feedback: e.target.value })} style={{ minHeight: 120 }} />
+              </div>
+
+              {dayGroups.length > 0 && (
+                <TradeReview trades={dayGroups} entry={entry} plays={plays} onNote={updateTradeNote}
+                  onUpload={handleScreenshotUpload} onRemoveShot={removeScreenshot} />
+              )}
+
+              <div className="card">
                 <div style={{ fontSize: 12, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#71717a', marginBottom: 14 }}>What to Work On</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {TAGS.map(t => (
@@ -1520,8 +1604,8 @@ export default function TradingJournal() {
                 <div style={{ fontSize: 12, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#71717a', marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>Screenshots {entry.screenshots?.length > 0 && <span style={{ color: '#52525b', marginLeft: 6 }}>{entry.screenshots.length}</span>}</span>
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, background: 'rgba(59, 130, 246, 0.12)', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#93c5fd', cursor: 'pointer', fontSize: 12, fontWeight: 500 }}>
-                    <Upload size={12} /> Add
-                    <input type="file" accept="image/*" multiple onChange={handleScreenshotUpload} style={{ display: 'none' }} />
+                    <Upload size={12} /> {uploading > 0 ? 'Uploading…' : 'Add'}
+                    <input type="file" accept="image/*" multiple onChange={(e) => handleScreenshotUpload(e)} style={{ display: 'none' }} />
                   </label>
                 </div>
                 {entry.screenshots?.length > 0 ? (
@@ -1533,15 +1617,23 @@ export default function TradingJournal() {
                           style={{ position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: '50%', background: 'rgba(0,0,0,0.7)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
                           <X size={12} />
                         </button>
+                        {dayGroups.length > 0 && (
+                          <select value={s.tradeKey || ''} aria-label="Trade this chart belongs to"
+                            onChange={(e) => { const tradeKey = e.target.value; setEntry(prev => ({ ...prev, screenshots: prev.screenshots.map(x => x.id === s.id ? { ...x, tradeKey } : x) })); }}
+                            style={{ position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', background: 'rgba(6,10,20,0.85)', color: '#e4e4e7', border: 'none', padding: '4px 6px', fontSize: 11, fontFamily: 'inherit' }}>
+                            <option value="">Link to a trade…</option>
+                            {dayGroups.map(t => <option key={t.key} value={t.key}>{t.symbol} {t.kind === 'swing' ? 'swing' : t.entryTime}</option>)}
+                          </select>
+                        )}
                       </div>
                     ))}
                   </div>
                 ) : (
                   <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px 20px', border: '1px dashed rgba(255,255,255,0.12)', borderRadius: 10, cursor: 'pointer', color: '#71717a', fontSize: 13, gap: 8 }}>
                     <Upload size={20} />
-                    <span>Drop charts here or click to upload</span>
-                    <span style={{ fontSize: 11, color: '#52525b' }}>PNG, JPG up to 2MB each</span>
-                    <input type="file" accept="image/*" multiple onChange={handleScreenshotUpload} style={{ display: 'none' }} />
+                    <span>Click to upload charts</span>
+                    <span style={{ fontSize: 11, color: '#52525b' }}>Or paste a screenshot. Large images are shrunk for you.</span>
+                    <input type="file" accept="image/*" multiple onChange={(e) => handleScreenshotUpload(e)} style={{ display: 'none' }} />
                   </label>
                 )}
               </div>
@@ -2494,6 +2586,12 @@ export default function TradingJournal() {
             </div>
           );
         })()}
+
+        {/* PLAYBOOK VIEW */}
+        {view === 'playbook' && (
+          <PlaybookView stats={playStats} plays={plays} onPlays={savePlays} formatDay={formatShortDate}
+            onOpenDay={(date) => { setCurrentDate(date); setView('journal'); }} />
+        )}
 
         {/* EARNINGS VIEW */}
         {view === 'earnings' && (() => {
