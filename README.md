@@ -65,7 +65,7 @@ A `.tlg` imported later replaces that day's synced fills; notes, plays and chart
 4. Redeploy.
 
 To fill in missed days and price positions opened earlier, also create an **Activity Flex Query**:
-sections **Trades** (Execution only, all fields) and **Open Positions** (Summary only, all fields), format **XML**, period **Last 30 Calendar Days**.
+sections **Trades** (Execution only, all fields) and **Open Positions** (Summary and Lot, all fields; without Lot, partial sales are priced at the average cost), format **XML**, period **Last 30 Calendar Days**.
 Add its ID in Vercel as `IBKR_HISTORY_QUERY_ID`. The journal asks for it once a day.
 
 Code: `lib/flex.js`, `pages/api/ibkr.js`.

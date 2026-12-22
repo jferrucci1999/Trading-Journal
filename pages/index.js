@@ -753,16 +753,17 @@ export default function TradingJournal() {
     try {
       const notes = [];
       let problem = null;
-      // Past days change once a day, so ask for them once a day.
+      // Past days change once a day, so ask for them once a day, or on request.
       const done = await storage.get('config:ibkr_history').catch(() => null);
-      if (!done || done.value !== todayKey()) {
+      if (!auto || !done || done.value !== todayKey()) {
         try {
           const past = await ask('history');
           if (past) {
             const { allTrades: stored, allPositions: held } = dataRef.current;
             const { trades, dates } = mergeHistory(stored, past.fills, past.through);
-            const addLots = past.through && past.lots && !held[past.through];
-            const positions = addLots ? { ...held, [past.through]: { lots: past.lots } } : held;
+            const saved = held[past.through];
+            const addLots = past.through && past.lots && (!saved || (past.detail === 'lot' && saved.detail !== 'lot'));
+            const positions = addLots ? { ...held, [past.through]: { lots: past.lots, detail: past.detail } } : held;
             if (dates.length > 0 || addLots) {
               await applyTrades(trades, positions, dates, addLots ? [past.through] : []);
               dataRef.current = { ...dataRef.current, allTrades: trades, allPositions: positions };
