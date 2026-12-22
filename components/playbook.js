@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Upload, X, Trash2 } from 'lucide-react';
 import { TradeChart } from './tradeChart';
+import { displaySymbol, parseOption } from '../lib/symbol';
 
 const LABEL = { fontSize: 12, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#71717a' };
 const SMALL = { fontSize: 11, color: '#71717a' };
@@ -38,15 +39,15 @@ export function TradeReview({ trades, fills, getToken, entry, plays, onNote, onU
             <div key={t.key} style={{ padding: 14, borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                 <div>
-                  <span className="number-font" style={{ fontWeight: 700, fontSize: 15 }}>{t.symbol}</span>
+                  <span className="number-font" style={{ fontWeight: 700, fontSize: 15 }}>{displaySymbol(t.symbol)}</span>
                   <span style={{ ...SMALL, marginLeft: 10 }}>
-                    {t.side} · {t.kind === 'swing' ? `swing, closed ${t.exitTime}` : `${t.entryTime} – ${t.exitTime}`} · {t.qty} @ ${t.avgIn.toFixed(2)} → ${t.avgOut.toFixed(2)}
+                    {t.side} · {t.kind === 'swing' ? `swing, closed ${t.exitTime}` : `${t.entryTime} – ${t.exitTime}`} · {t.qty}{parseOption(t.symbol) ? (t.qty === 1 ? ' contract' : ' contracts') : ''} @ ${t.avgIn.toFixed(2)} → ${t.avgOut.toFixed(2)}
                   </span>
                 </div>
                 <span className="number-font" style={{ fontWeight: 600, color: pnlColor(t.pnl) }}>{money(t.pnl)}</span>
               </div>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                <select value={n.play || ''} aria-label={`Play for ${t.symbol}`} onChange={(e) => onNote(t.key, { play: e.target.value })}
+                <select value={n.play || ''} aria-label={`Play for ${displaySymbol(t.symbol)}`} onChange={(e) => onNote(t.key, { play: e.target.value })}
                   style={{ background: '#0d1526', color: n.play ? '#e4e4e7' : '#a1a1aa', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, padding: '8px 10px', fontSize: 13, fontFamily: 'inherit' }}>
                   <option value="">Choose a play…</option>
                   {options.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -97,7 +98,7 @@ export function PlaybookView({ stats, plays, onPlays, onOpenDay, formatDay }) {
     <div key={`${t.date}|${t.key}`} style={{ padding: '10px 0', borderTop: '1px solid rgba(255,255,255,0.05)', display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <button className="nav-btn" onClick={() => onOpenDay(t.date)} style={{ fontSize: 12 }}>{formatDay(t.date)}</button>
-        <span className="number-font" style={{ fontWeight: 600, flex: 1 }}>{t.symbol} <span style={SMALL}>{t.side}</span></span>
+        <span className="number-font" style={{ fontWeight: 600, flex: 1 }}>{displaySymbol(t.symbol)} <span style={SMALL}>{t.side}</span></span>
         <span className="number-font" style={{ fontWeight: 600, color: pnlColor(t.pnl) }}>{money(t.pnl)}</span>
       </div>
       {t.charts.length > 0 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{t.charts.map((s) => <Thumb key={s.id} shot={s} />)}</div>}

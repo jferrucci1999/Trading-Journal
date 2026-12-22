@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
 import { buildLedger, parsePositionLots, legacyDayPnl } from '../lib/pnl';
+import { displaySymbol } from '../lib/symbol';
 import { DEFAULT_PLAYS, groupTrades, playbookStats, dayAsText, moveTradeNotes } from '../lib/playbook';
 import { shrinkImage } from '../lib/shrinkImage';
 import { TradeReview, PlaybookView } from '../components/playbook';
@@ -1725,7 +1726,7 @@ export default function TradingJournal() {
                             onChange={(e) => { const tradeKey = e.target.value; setEntry(prev => ({ ...prev, screenshots: prev.screenshots.map(x => x.id === s.id ? { ...x, tradeKey } : x) })); }}
                             style={{ position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', background: 'rgba(6,10,20,0.85)', color: '#e4e4e7', border: 'none', padding: '4px 6px', fontSize: 11, fontFamily: 'inherit' }}>
                             <option value="">Link to a trade…</option>
-                            {dayGroups.map(t => <option key={t.key} value={t.key}>{t.symbol} {t.kind === 'swing' ? 'swing' : t.entryTime}</option>)}
+                            {dayGroups.map(t => <option key={t.key} value={t.key}>{displaySymbol(t.symbol)} {t.kind === 'swing' ? 'swing' : t.entryTime}</option>)}
                           </select>
                         )}
                       </div>
@@ -1794,7 +1795,7 @@ export default function TradingJournal() {
                             <details key={symbol} style={{ background: 'rgba(255,255,255,0.02)', borderRadius: 8, border: `1px solid ${symPnl >= 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}` }}>
                               <summary style={{ padding: '10px 14px', cursor: 'pointer', userSelect: 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', listStyle: 'none' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                  <span className="number-font" style={{ fontWeight: 700, fontSize: 14 }}>{symbol}</span>
+                                  <span className="number-font" style={{ fontWeight: 700, fontSize: 14 }}>{displaySymbol(symbol)}</span>
                                   {symTrips.some(t => t.kind === 'swing') && (
                                     <span style={{ fontSize: 9, color: '#93c5fd', background: 'rgba(59,130,246,0.12)', padding: '1px 6px', borderRadius: 999 }}>SWING</span>
                                   )}
@@ -1867,7 +1868,7 @@ export default function TradingJournal() {
                             {[...dayTrades].sort((a, b) => a.time.localeCompare(b.time)).map(t => (
                               <tr key={t.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
                                 <td style={{ padding: '6px 4px', color: '#71717a' }}>{t.time}</td>
-                                <td style={{ padding: '6px 4px', fontWeight: 600 }}>{t.symbol}</td>
+                                <td style={{ padding: '6px 4px', fontWeight: 600 }}>{displaySymbol(t.symbol)}</td>
                                 <td style={{ padding: '6px 4px', color: t.side.startsWith('BUY') ? '#6ee7b7' : '#fca5a5', fontSize: 10 }}>
                                   {t.side.replace('TOOPEN', ' OPEN').replace('TOCLOSE', ' CLOSE')}
                                 </td>
@@ -2619,7 +2620,7 @@ export default function TradingJournal() {
 
                       {dayLedger.unknown.length > 0 && (
                         <div style={{ marginBottom: 12, padding: '8px 12px', borderRadius: 8, fontSize: 12, color: '#fbbf24', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)' }}>
-                          {dayLedger.unknown.map(u => `${u.symbol} ${Math.abs(u.qty)}`).join(', ')} closed a position opened before your earliest imported file, so there's no cost basis and it isn't counted. Import the earlier day's .tlg to include it.
+                          {dayLedger.unknown.map(u => `${displaySymbol(u.symbol)} (${Math.abs(u.qty)})`).join(', ')} closed a position opened before your earliest imported file, so there's no cost basis and it isn't counted. Import the earlier day's .tlg to include it.
                         </div>
                       )}
 
@@ -2632,7 +2633,7 @@ export default function TradingJournal() {
                           return (
                             <div key={sym} style={{ padding: 10, background: 'rgba(255,255,255,0.02)', borderRadius: 8, border: `1px solid ${isClosed || Math.abs(s.pnl) >= 0.005 ? (s.pnl >= 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)') : 'rgba(255,255,255,0.06)'}` }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                                <span className="number-font" style={{ fontSize: 13, fontWeight: 600 }}>{sym}</span>
+                                <span className="number-font" style={{ fontSize: 13, fontWeight: 600 }}>{displaySymbol(sym)}</span>
                                 {isSwing && <span style={{ fontSize: 9, color: '#93c5fd', background: 'rgba(59,130,246,0.12)', padding: '1px 6px', borderRadius: 999 }}>SWING</span>}
                                 {!isClosed && <span style={{ fontSize: 9, color: '#a1a1aa', background: 'rgba(255,255,255,0.06)', padding: '1px 6px', borderRadius: 999 }}>HELD</span>}
                               </div>
@@ -2669,7 +2670,7 @@ export default function TradingJournal() {
                                 return (
                                   <tr key={t.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
                                     <td style={{ padding: '8px 8px', color: '#71717a' }}>{t.time}</td>
-                                    <td style={{ padding: '8px 8px', fontWeight: 600 }}>{t.symbol}</td>
+                                    <td style={{ padding: '8px 8px', fontWeight: 600 }}>{displaySymbol(t.symbol)}</td>
                                     <td style={{ padding: '8px 8px', color: isBuy ? '#6ee7b7' : '#fca5a5', fontSize: 11 }}>{t.side.replace('TOOPEN', ' OPEN').replace('TOCLOSE', ' CLOSE')}</td>
                                     <td style={{ padding: '8px 8px', textAlign: 'right' }}>{t.qty}</td>
                                     <td style={{ padding: '8px 8px', textAlign: 'right' }}>${t.price.toFixed(4)}</td>
