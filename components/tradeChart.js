@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fillMarks, tradeWindow, fillsMissCandles } from '../lib/chart';
 
 const LINES = [
-  { id: 'e9', name: '9 EMA', color: '#3987e5' },
-  { id: 'e20', name: '20 EMA', color: '#c98500' },
-  { id: 'vwap', name: 'VWAP', color: '#d55181' },
+  { id: 'e9', name: '9 EMA', color: '#facc15' },
+  { id: 'e20', name: '20 EMA', color: '#a43ee0' },
+  { id: 'vwap', name: 'VWAP', color: '#38a8ff' },
 ];
 const UP = '#10b981';
 const DOWN = '#ef4444';
@@ -174,7 +174,7 @@ export function TradeChart({ trade, fills, getToken }) {
             const py = y(f.price);
             const s = f.buy ? 1 : -1; // buys point up from below, sells point down from above
             return (
-              <path key={`${f.m}${f.buy}`} d={`M${px} ${py}l-6 ${11 * s}h12z`} fill={f.buy ? '#ffffff' : '#fde047'} stroke={SURFACE} strokeWidth={2} paintOrder="stroke">
+              <path key={`${f.m}${f.buy}`} d={`M${px} ${py}l-6 ${11 * s}h12z`} fill="#ffffff" stroke={SURFACE} strokeWidth={2} paintOrder="stroke">
                 <title>{`${f.buy ? 'Buy' : 'Sell'} ${f.qty} @ $${f.price.toFixed(4)} at ${clock(f.m)}`}</title>
               </path>
             );
@@ -182,7 +182,7 @@ export function TradeChart({ trade, fills, getToken }) {
           {hover != null && hover < bars.length && <line x1={x(hover)} x2={x(hover)} y1={TOP} y2={VOL_BOTTOM} stroke="rgba(255,255,255,0.35)" strokeDasharray="3 3" pointerEvents="none" />}
         </svg>
       </div>
-      <div style={{ ...NOTE, marginTop: 6 }}>▲ white: buys · ▼ yellow: sells</div>
+      <div style={{ ...NOTE, marginTop: 6 }}>▲ buys · ▼ sells</div>
       {fillsMissCandles(marks, data.bars) && <div style={{ ...NOTE, color: '#fbbf24', marginTop: 4 }}>Your fills don't line up with these prices. The trade file may use a different time zone.</div>}
       {lastFill > last && <div style={{ marginTop: 6 }}>{retryNote('Prices arrive about 15 minutes late, so the end of this trade is missing.')}</div>}
     </div>
