@@ -7,7 +7,7 @@ import { DEFAULT_PLAYS, groupTrades, playbookStats, dayAsText, moveTradeNotes } 
 import { shrinkImage } from '../lib/shrinkImage';
 import { TradeReview, PlaybookView } from '../components/playbook';
 import { YearRecap } from '../components/yearRecap';
-import { mergeFlex, mergeHistory } from '../lib/flex';
+import { mergeFlex, mergeHistory, openingPositions } from '../lib/flex';
 import { Moon, Zap, Target, Smile, AlertCircle, Coffee, BookOpen, Calendar, TrendingUp, Save, ChevronLeft, ChevronRight, Trash2, Sparkles, Upload, X, BarChart3, AlertTriangle, Lightbulb, FileText, ArrowDownToLine, Activity, LogOut, Mail, Lock, HardDriveDownload } from 'lucide-react';
 
 const todayKey = () => {
@@ -754,29 +754,35 @@ export default function TradingJournal() {
       const notes = [];
       let problem = null;
       // Past days change once a day, so ask for them once a day, or on request.
-      const done = await storage.get('config:ibkr_history').catch(() => null);
+      const done = await storage.get('config:ibkr_history_v2').catch(() => null);
       if (!auto || !done || done.value !== todayKey()) {
         try {
           const past = await ask('history');
           if (past) {
             const { allTrades: stored, allPositions: held } = dataRef.current;
             const { trades, dates } = mergeHistory(stored, past.fills, past.through);
-            const saved = held[past.through];
-            const addLots = past.through && past.lots && (!saved || (past.detail === 'lot' && saved.detail !== 'lot'));
-            const positions = addLots ? { ...held, [past.through]: { lots: past.lots, detail: past.detail } } : held;
-            if (dates.length > 0 || addLots) {
-              await applyTrades(trades, positions, dates, addLots ? [past.through] : []);
+            const addLots = past.through && past.lots && !held[past.through];
+            const opening = openingPositions(past);
+            const lastOpening = Object.keys(held).filter(d => held[d].opening).sort().pop() || '';
+            const addOpening = opening && !held[opening.date] && (!lastOpening || Date.parse(opening.date) - Date.parse(lastOpening) > 30 * 86400000);
+            const positions = {
+              ...held,
+              ...(addLots ? { [past.through]: { lots: past.lots } } : {}),
+              ...(addOpening ? { [opening.date]: { lots: opening.lots, opening: true } } : {}),
+            };
+            const newPositions = [addLots && past.through, addOpening && opening.date].filter(Boolean);
+            if (dates.length > 0 || newPositions.length > 0) {
+              await applyTrades(trades, positions, dates, newPositions);
               dataRef.current = { ...dataRef.current, allTrades: trades, allPositions: positions };
             }
             if (dates.length > 0) notes.push(`Updated ${dates.length} past ${dates.length === 1 ? 'day' : 'days'}.`);
-            else if (addLots) notes.push('Updated your open positions.');
+            else if (newPositions.length > 0) notes.push('Updated your open positions.');
             if (past.skipped > 0) problem = unreadable(past.skipped);
             else if (!past.lots) problem = 'The IBKR history query has no Open Positions section, so older positions have no cost.';
-            else await storage.set('config:ibkr_history', todayKey());
+            else await storage.set('config:ibkr_history_v2', todayKey());
             if (!auto && !problem && past.lots) {
               const end = past.through ? formatShortDate(past.through) : 'an unknown date';
-              if (past.detail === 'summary' && past.lots.length > 0) problem = `IBKR's report ends ${end} and only has average costs. Tick Lot under Open Positions in the Journal History query, then save the whole query.`;
-              else notes.push(`IBKR's report ends ${end} and has the cost of each purchase.`);
+              notes.push(`Checked past days through ${end}.`);
             }
           }
         } catch (err) {

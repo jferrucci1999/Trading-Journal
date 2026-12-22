@@ -65,7 +65,7 @@ A `.tlg` imported later replaces that day's synced fills; notes, plays and chart
 4. Redeploy.
 
 To fill in missed days and price positions opened earlier, also create an **Activity Flex Query**:
-sections **Trades** (Execution only, all fields) and **Open Positions** (Summary and Lot, all fields; without Lot, partial sales are priced at the average cost), format **XML**, period **Last 30 Calendar Days**.
+sections **Trades** (Execution only, all fields) and **Open Positions** (all fields; Summary is enough), format **XML**, period **Last 30 Calendar Days**.
 Add its ID in Vercel as `IBKR_HISTORY_QUERY_ID`. The journal asks for it once a day.
 
 Code: `lib/flex.js`, `pages/api/ibkr.js`.
@@ -77,7 +77,7 @@ Code: `lib/flex.js`, `pages/api/ibkr.js`.
 ### Trade import & P&L (.tlg)
 
 - Import one or more Interactive Brokers `.tlg` files from the sidebar. Import them in any order; re-importing a file is safe.
-- **P&L is computed by FIFO-pairing buys and sells.** The `.tlg` *Proceeds* column is not profit and loss (it is positive for buys and negative for sells), so it is never summed directly.
+- **P&L uses a running average cost, like IBKR's on-screen P&L**, with raw trade prices (no wash-sale adjustments). The `.tlg` *Proceeds* column is not profit and loss (it is positive for buys and negative for sells), so it is never summed directly.
 - **Day trades vs. swings.** A round trip opened and closed the same day is a *day trade*. Closing a position carried in from an earlier day is a *swing*. The cost basis for carried positions comes from the open-positions section of the previous day's file, which is why each import also stores that snapshot. A day's P&L is day + swing; the split is shown in the journal, the trades view and the analytics filter.
 - A close of a position opened before your earliest imported file has no cost basis. It is listed and excluded from P&L until you import the earlier day.
 - Auto-filled day P&L is refreshed on every import. A P&L you type in by hand is never overwritten.
