@@ -6,7 +6,7 @@ import { DEFAULT_PLAYS, groupTrades, playbookStats, dayAsText, moveTradeNotes } 
 import { shrinkImage } from '../lib/shrinkImage';
 import { TradeReview, PlaybookView } from '../components/playbook';
 import { YearRecap } from '../components/yearRecap';
-import { mergeFlex } from '../lib/flex';
+import { mergeFlex, mergeHistory } from '../lib/flex';
 import { Moon, Zap, Target, Smile, AlertCircle, Coffee, BookOpen, Calendar, TrendingUp, Save, ChevronLeft, ChevronRight, Trash2, Sparkles, Upload, X, BarChart3, AlertTriangle, Lightbulb, FileText, ArrowDownToLine, Activity, LogOut, Mail, Lock, HardDriveDownload } from 'lucide-react';
 
 const todayKey = () => {
@@ -65,7 +65,7 @@ const recalcEntryPnl = (entries, trades, ledger, { legacyOnly = false, blank = n
     if (!mayOverwrite) return;
     const corrected = day.total.toFixed(2);
     if (wasAuto && !isEmpty && Math.abs(parseFloat(cur) - day.total) < 0.006) return;
-    next[date] = { ...(e || blank()), pnl: corrected, pnlSource: 'tlg', savedAt: new Date().toISOString() };
+    next[date] = { ...(e || { ...blank(), auto: true }), pnl: corrected, pnlSource: 'tlg', savedAt: new Date().toISOString() };
     changed.push(date);
   });
   return { entries: next, changed };
@@ -740,18 +740,51 @@ export default function TradingJournal() {
     syncing.current = true;
     setIbkrBusy(true);
     const say = (type, msg) => { setImportStatus({ type, msg }); setTimeout(() => setImportStatus(null), 10000); };
-    try {
-      const r = await fetch('/api/ibkr', { method: 'POST', headers: { Authorization: `Bearer ${await getAccessToken()}` } });
+    const ask = async (kind) => {
+      const r = await fetch(`/api/ibkr${kind ? `?kind=${kind}` : ''}`, { method: 'POST', headers: { Authorization: `Bearer ${await getAccessToken()}` } });
       const body = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        if (auto && (body.code === 'no_key' || body.code === 'not_owner')) return;
-        throw new Error(body.code === 'no_key' ? 'The IBKR sync needs a one-time setup. The steps are in the README.' : body.error || 'IBKR did not answer in time. Try again.');
+      if (r.ok) return body;
+      if (body.code === 'no_key' && (auto || kind)) return null;
+      if (body.code === 'not_owner' && auto) return null;
+      throw new Error(body.code === 'no_key' ? 'The IBKR sync needs a one-time setup. The steps are in the README.' : body.error || 'IBKR did not answer in time. Try again.');
+    };
+    const unreadable = (n) => `${n} ${n === 1 ? 'row' : 'rows'} from IBKR couldn't be read. Check that the query includes all fields.`;
+    try {
+      const notes = [];
+      let problem = null;
+      // Past days change once a day, so ask for them once a day.
+      const done = await storage.get('config:ibkr_history').catch(() => null);
+      if (!done || done.value !== todayKey()) {
+        try {
+          const past = await ask('history');
+          if (past) {
+            const { allTrades: stored, allPositions: held } = dataRef.current;
+            const { trades, dates } = mergeHistory(stored, past.fills, past.through);
+            const addLots = past.through && past.lots && !held[past.through];
+            const positions = addLots ? { ...held, [past.through]: { lots: past.lots } } : held;
+            if (dates.length > 0 || addLots) {
+              await applyTrades(trades, positions, dates, addLots ? [past.through] : []);
+              dataRef.current = { ...dataRef.current, allTrades: trades, allPositions: positions };
+            }
+            if (dates.length > 0) notes.push(`Updated ${dates.length} past ${dates.length === 1 ? 'day' : 'days'}.`);
+            else if (addLots) notes.push('Updated your open positions.');
+            if (past.skipped > 0) problem = unreadable(past.skipped);
+            else if (!past.lots) problem = 'The IBKR history query has no Open Positions section, so older positions have no cost.';
+            else await storage.set('config:ibkr_history', todayKey());
+          }
+        } catch (err) {
+          problem = `Past days: ${err.message}`; // today's trades can still come in
+        }
       }
+      const body = await ask('');
+      if (!body) return;
       const { allTrades: stored, allPositions: positions } = dataRef.current;
       const { trades, dates, added } = mergeFlex(stored, body.fills);
       if (added > 0) await applyTrades(trades, positions, dates);
-      if (body.skipped > 0) say('error', `${body.skipped} ${body.skipped === 1 ? 'row' : 'rows'} from IBKR couldn't be read. Check that the query includes all fields.`);
-      else if (added > 0) say('success', `Added ${added} ${added === 1 ? 'fill' : 'fills'} from IBKR.`);
+      if (body.skipped > 0) problem = unreadable(body.skipped);
+      if (added > 0) notes.push(`Added ${added} ${added === 1 ? 'fill' : 'fills'} from IBKR.`);
+      if (problem) say('error', [...notes, problem].join(' '));
+      else if (notes.length > 0) say('success', notes.join(' '));
       else if (!auto) say('success', 'No new fills from IBKR. They can take a few minutes to appear.');
     } catch (err) {
       say('error', err.message);
@@ -985,7 +1018,8 @@ export default function TradingJournal() {
   const saveEntry = async () => {
     if (!entry) return;
     setSaving(true);
-    const toSave = { ...entry, savedAt: new Date().toISOString() };
+    const { auto, ...typed } = entry; // auto marks a day nobody has written on yet
+    const toSave = { ...typed, savedAt: new Date().toISOString() };
     try {
       await storage.set(`entry:${currentDate}`, JSON.stringify(toSave));
       setAllEntries({ ...allEntries, [currentDate]: toSave });
@@ -2978,7 +3012,9 @@ export default function TradingJournal() {
 
           const calculateStats = (entries) => {
             if (entries.length === 0) return null;
-            const metrics = entries.map(e => e.metrics || {});
+            // Days created by a trade import have no real check-in, so leave them out.
+            const checkedIn = entries.filter(e => !e.auto);
+            const metrics = (checkedIn.length ? checkedIn : entries).map(e => e.metrics || {});
             const avgSleep = (metrics.reduce((sum, m) => sum + (m.sleep || 0), 0) / metrics.length).toFixed(1);
             const avgEnergy = (metrics.reduce((sum, m) => sum + (m.energy || 0), 0) / metrics.length).toFixed(1);
             const avgFocus = (metrics.reduce((sum, m) => sum + (m.focus || 0), 0) / metrics.length).toFixed(1);

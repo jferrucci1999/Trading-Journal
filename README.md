@@ -64,6 +64,10 @@ A `.tlg` imported later replaces that day's synced fills; notes, plays and chart
 3. In Vercel, add `IBKR_FLEX_TOKEN`, `IBKR_FLEX_QUERY_ID` and `JOURNAL_OWNER_EMAIL` (the email you sign in to the journal with). Only that account can read the trades.
 4. Redeploy.
 
+To fill in missed days and price positions opened earlier, also create an **Activity Flex Query**:
+sections **Trades** (Execution only, all fields) and **Open Positions** (Summary only, all fields), format **XML**, period **Last 30 Calendar Days**.
+Add its ID in Vercel as `IBKR_HISTORY_QUERY_ID`. The journal asks for it once a day.
+
 Code: `lib/flex.js`, `pages/api/ibkr.js`.
 
 ### Playbook code

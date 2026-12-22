@@ -1,9 +1,10 @@
-// Today's fills from IBKR's Trade Confirmation Flex Query.
+// Today's fills from IBKR's Trade Confirmation Flex Query, or with ?kind=history
+// past days and open positions from an Activity Flex Query (IBKR_HISTORY_QUERY_ID).
 // Needs IBKR_FLEX_TOKEN, IBKR_FLEX_QUERY_ID and JOURNAL_OWNER_EMAIL in the
 // Vercel project's environment variables. Sign-up is open, so only the owner's
 // account may read the brokerage data.
 import { createClient } from '@supabase/supabase-js';
-import { parseFlexTrades, xmlValue } from '../../lib/flex';
+import { parseFlexTrades, parseFlexHistory, xmlValue } from '../../lib/flex';
 
 export const config = { maxDuration: 60 };
 
@@ -21,7 +22,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  const { IBKR_FLEX_TOKEN: token, IBKR_FLEX_QUERY_ID: query, JOURNAL_OWNER_EMAIL: owner } = process.env;
+  const history = req.query.kind === 'history';
+  const { IBKR_FLEX_TOKEN: token, JOURNAL_OWNER_EMAIL: owner } = process.env;
+  const query = history ? process.env.IBKR_HISTORY_QUERY_ID : process.env.IBKR_FLEX_QUERY_ID;
   if (!token || !query || !owner) return res.status(503).json({ code: 'no_key' });
 
   const login = (req.headers.authorization || '').replace(/^Bearer /, '');
@@ -48,7 +51,7 @@ export default async function handler(req, res) {
     while (Date.now() < stopAt) {
       await wait(4000);
       report = await call('GetStatement', ref);
-      if (report.includes('<FlexQueryResponse')) return res.status(200).json(parseFlexTrades(report));
+      if (report.includes('<FlexQueryResponse')) return res.status(200).json(history ? parseFlexHistory(report) : parseFlexTrades(report));
       const code = xmlValue(report, 'ErrorCode');
       if (!code) return res.status(502).json({ error: 'IBKR sent a format the journal cannot read. Set the query format to XML.' });
       if (!BUSY.includes(code)) return fail(report);
