@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Upload, X, Trash2 } from 'lucide-react';
+import { TradeChart } from './tradeChart';
 
 const LABEL = { fontSize: 12, letterSpacing: '0.15em', textTransform: 'uppercase', color: '#71717a' };
 const SMALL = { fontSize: 11, color: '#71717a' };
@@ -23,7 +24,7 @@ function Thumb({ shot, onRemove }) {
 }
 
 // Journal page: one block per trade, with its play, charts, notes and feedback.
-export function TradeReview({ trades, entry, plays, onNote, onUpload, onRemoveShot }) {
+export function TradeReview({ trades, fills, getToken, entry, plays, onNote, onUpload, onRemoveShot }) {
   const notes = entry.tradeNotes || {};
   const shots = entry.screenshots || [];
   return (
@@ -34,7 +35,7 @@ export function TradeReview({ trades, entry, plays, onNote, onUpload, onRemoveSh
           const n = notes[t.key] || {};
           const options = plays.filter((p) => !p.removed || p.id === n.play);
           return (
-            <div key={t.key} style={{ padding: 14, borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', display: 'grid', gap: 10 }}>
+            <div key={t.key} style={{ padding: 14, borderRadius: 10, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                 <div>
                   <span className="number-font" style={{ fontWeight: 700, fontSize: 15 }}>{t.symbol}</span>
@@ -55,6 +56,7 @@ export function TradeReview({ trades, entry, plays, onNote, onUpload, onRemoveSh
                   <input type="file" accept="image/*" multiple onChange={(e) => onUpload(e, t.key)} style={{ display: 'none' }} />
                 </label>
               </div>
+              <TradeChart key={`${t.date}|${t.key}`} trade={t} fills={fills} getToken={getToken} />
               {shots.some((s) => s.tradeKey === t.key) && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {shots.filter((s) => s.tradeKey === t.key).map((s) => <Thumb key={s.id} shot={s} onRemove={() => onRemoveShot(s.id)} />)}

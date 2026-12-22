@@ -85,6 +85,8 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let currentUserId = null;
 const setCurrentUserId = (id) => { currentUserId = id; };
 
+const getAccessToken = async () => (await supabase.auth.getSession()).data.session?.access_token;
+
 const storage = {
   async list(prefix) {
     if (!currentUserId) return { keys: [] };
@@ -1580,7 +1582,7 @@ export default function TradingJournal() {
               </div>
 
               {dayGroups.length > 0 && (
-                <TradeReview trades={dayGroups} entry={entry} plays={plays} onNote={updateTradeNote}
+                <TradeReview trades={dayGroups} fills={allTrades[currentDate]} getToken={getAccessToken} entry={entry} plays={plays} onNote={updateTradeNote}
                   onUpload={handleScreenshotUpload} onRemoveShot={removeScreenshot} />
               )}
 

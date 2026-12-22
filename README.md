@@ -41,6 +41,21 @@ any browser shows the same journal. Chart images go to the Supabase Storage buck
 - Each trade on the Journal page can have a play, charts, notes and Claude's feedback. They are stored on the day's entry (`tradeNotes`, `screenshots[].tradeKey`); press **Save Entry** to keep them.
 - The Playbook page shows trades, win rate and P&L per play. The play list is stored as `config:playbook`.
 - Charts are shrunk in the browser before upload (longest side 2560px).
+
+### Automatic charts
+
+Each stock trade gets a 1-minute chart with volume, 9 EMA, 20 EMA, VWAP and your fills.
+Prices come from Alpaca's market data API. Its free plan runs 15 minutes behind.
+
+1. Create a free Alpaca account and generate an API key.
+2. In the Vercel project's environment variables, add `ALPACA_KEY_ID` and `ALPACA_SECRET_KEY`. Never commit them.
+3. Redeploy.
+
+VWAP starts at the first premarket bar of the day. EMAs carry over from earlier days.
+Math: `lib/chart.js`. Server route: `pages/api/bars.js`.
+
+### Playbook code
+
 - Logic: `lib/playbook.js`. Tests: `node --test lib/playbook.test.mjs`.
 
 ### Trade import & P&L (.tlg)
