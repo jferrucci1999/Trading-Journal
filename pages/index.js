@@ -740,7 +740,7 @@ export default function TradingJournal() {
     if (syncing.current) return;
     syncing.current = true;
     setIbkrBusy(true);
-    const say = (type, msg) => { setImportStatus({ type, msg }); setTimeout(() => setImportStatus(null), 10000); };
+    const say = (type, msg) => { setImportStatus({ type, msg }); setTimeout(() => setImportStatus(null), 30000); };
     const ask = async (kind) => {
       const r = await fetch(`/api/ibkr${kind ? `?kind=${kind}` : ''}`, { method: 'POST', headers: { Authorization: `Bearer ${await getAccessToken()}` } });
       const body = await r.json().catch(() => ({}));
@@ -773,13 +773,19 @@ export default function TradingJournal() {
             if (past.skipped > 0) problem = unreadable(past.skipped);
             else if (!past.lots) problem = 'The IBKR history query has no Open Positions section, so older positions have no cost.';
             else await storage.set('config:ibkr_history', todayKey());
+            if (!auto && !problem && past.lots) {
+              const end = past.through ? formatShortDate(past.through) : 'an unknown date';
+              if (past.detail === 'summary' && past.lots.length > 0) problem = `IBKR's report ends ${end} and only has average costs. Tick Lot under Open Positions in the Journal History query, then save the whole query.`;
+              else notes.push(`IBKR's report ends ${end} and has the cost of each purchase.`);
+            }
           }
         } catch (err) {
           problem = `Past days: ${err.message}`; // today's trades can still come in
         }
       }
       const body = await ask('');
-      if (!body) return;
+      if (!body && !problem && notes.length === 0) return;
+      if (!body) { say(problem ? 'error' : 'success', [...notes, problem].filter(Boolean).join(' ')); return; }
       const { allTrades: stored, allPositions: positions } = dataRef.current;
       const { trades, dates, added } = mergeFlex(stored, body.fills);
       if (added > 0) await applyTrades(trades, positions, dates);
